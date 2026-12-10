@@ -5,6 +5,7 @@ def count_tokens(text, tokenizer):
     token_list = tokenizer.encode(text)
     return len(token_list)
 
+
 def split_block(text, tokenizer, max_tokens=400):
 
     result = []
@@ -15,15 +16,7 @@ def split_block(text, tokenizer, max_tokens=400):
 
     words = text.split()
 
-    for word in words:
-        candidate = " ".join(current_words + [word])
-        if count_tokens(candidate, tokenizer) <= max_tokens:
-            current_words.append(word)
-        else:
-            result.append(" ".join(current_words))
-            current_words = [word]
-
-    result.append(" ".join(current_words))
+    result = overlap(words, max_tokens, 12, tokenizer)
 
     return result
 
@@ -44,7 +37,15 @@ def make_document_chunks(document, tokenizer, max_tokens=400):
         
         parts = split_block(block, tokenizer, max_tokens)
 
-        for part in parts:
+        for part_index, part in enumerate(parts):
+            if chunks and part_index == 0:
+                previous_chunk = chunks[-1]
+                if article_heading and previous_chunk["article_heading"] == article_heading:
+                    tail = " ".join(previous_chunk["text"].split()[-12:])
+                    candidate = tail + "\n" + part 
+                    if count_tokens(candidate, tokenizer) <= max_tokens:
+                        part = candidate
+
             chunks.append({
                 "text": part,
                 "source_id": document["id"],
@@ -115,3 +116,33 @@ def group_blocks(blocks, tokenizer, max_tokens, kind):
         result.append("\n".join(current))
     
     return result
+
+
+def overlap(words, max_tokens, overlap, tokenizer):
+
+    result = []
+
+    start = 0 
+    while start < len(words):
+        best_end = start
+        for end in range(start + 1, len(words) + 1):
+
+            candidate = " ".join(words[start: end])
+            if count_tokens(candidate, tokenizer) > max_tokens:
+                break
+            else:
+                best_end = end
+        
+        if start == best_end:
+            raise ValueError("Одно слово превышает лимит токенов")
+
+
+        result.append(" ".join(words[start: best_end]))
+
+        if best_end == len(words):
+            break
+        elif best_end < len(words):
+            start = max(start + 1, best_end - overlap)
+        
+    return result
+

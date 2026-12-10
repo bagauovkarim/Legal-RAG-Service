@@ -26,8 +26,14 @@ def main():
         chunks = make_document_chunks(document, model.tokenizer, settings.chunk_max_tokens)
 
         for chunk in chunks:
-
-            vector = embed_passage(chunk["text"], model)
+            
+            embedding_text = ""
+            
+            if chunk["article_heading"]:
+                embedding_text = "\n".join([chunk["title"], chunk["article_heading"], chunk["text"]])
+            else:
+                embedding_text = "\n".join([chunk["title"], chunk["text"]])
+            vector = embed_passage(embedding_text, model)
             point = build_point(chunk, vector)
             points.append(point)
 

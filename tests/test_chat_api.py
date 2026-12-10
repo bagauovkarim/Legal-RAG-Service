@@ -1,9 +1,12 @@
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
+from openai import APITimeoutError
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from legal_rag_service import api
 from legal_rag_service.agents.moderation import make_moderation_node
@@ -61,7 +64,7 @@ def test_chat_rejects_an_off_topic_question_before_searching(chat):
     response = client.post("/chat", json={"question": "Какая завтра погода?"})
 
     assert response.status_code == 200
-    assert response.json()["answer"]
+    assert "Вопрос вне темы" in response.json()["answer"]
     assert response.json()["documents"] == []
     llm.bind_tools.return_value.invoke.assert_not_called()
     search_calls.assert_not_called()
@@ -109,3 +112,78 @@ def test_chat_rejects_a_blank_question_before_calling_llm(chat):
 
     assert response.status_code == 422
     llm.with_structured_output.return_value.invoke.assert_not_called()
+
+
+def test_chat_reports_invalid_search_arguments(chat):
+    client, llm, search, search_calls = chat
+    llm.bind_tools.return_value.invoke.return_value = AIMessage(
+        content="", tool_calls=[{"name": search.name, "args": {}, "id": "invalid-search"}]
+    )
+
+    response = client.post("/chat", json={"question": "Можно ли вернуть товар без чека?"})
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Не удалось выполнить поиск по документам"}
+    search_calls.assert_not_called()
+    llm.invoke.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ResponseHandlingException(ConnectionError("Qdrant unavailable")),
+        UnexpectedResponse(404, "Not Found", b"collection not found", {}),
+    ],
+    ids=["qdrant-unavailable", "collection-not-found"],
+)
+def test_chat_reports_search_failure_and_logs_original_exception(chat, caplog, error):
+    client, llm, search, search_calls = chat
+    llm.bind_tools.return_value.invoke.return_value = AIMessage(
+        content="",
+        tool_calls=[{"name": search.name, "args": {"question": "чек"}, "id": "failed-search"}],
+    )
+    search_calls.side_effect = error
+
+    response = client.post("/chat", json={"question": "Можно ли вернуть товар без чека?"})
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Не удалось выполнить поиск по документам"}
+    search_calls.assert_called_once_with("чек")
+    llm.invoke.assert_not_called()
+    assert any(record.exc_info and record.exc_info[1] is error for record in caplog.records)
+
+
+@pytest.mark.parametrize("stage", ["moderation", "rag", "writer"])
+def test_chat_reports_model_timeout_in_any_stage(chat, caplog, stage):
+    client, llm, _, _ = chat
+    llm.bind_tools.return_value.invoke.return_value = AIMessage(content="")
+    invoke = {
+        "moderation": llm.with_structured_output.return_value.invoke,
+        "rag": llm.bind_tools.return_value.invoke,
+        "writer": llm.invoke,
+    }[stage]
+    timeout = APITimeoutError(httpx.Request("POST", "https://example.test/v1/chat/completions"))
+    invoke.side_effect = timeout
+
+    response = client.post("/chat", json={"question": "Можно ли вернуть товар без чека?"})
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Не удалось получить ответ от языковой модели"}
+    invoke.assert_called_once()
+    assert any(
+        record.exc_info and record.exc_info[1].__cause__ is timeout
+        for record in caplog.records
+    )
+
+
+def test_chat_reports_moderation_returning_no_decision(chat):
+    client, llm, _, search_calls = chat
+    llm.with_structured_output.return_value.invoke.return_value = None
+
+    response = client.post("/chat", json={"question": "Можно ли вернуть товар без чека?"})
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Не удалось получить ответ от языковой модели"}
+    llm.bind_tools.return_value.invoke.assert_not_called()
+    search_calls.assert_not_called()
+    llm.invoke.assert_not_called()

@@ -8,6 +8,7 @@ class RAGState(TypedDict):
     documents: list[dict]
     answer: str
     messages: Annotated[list[AnyMessage], add_messages]
+    moderation_reason: str | None
 
 
 def make_initial_state(question: str) -> RAGState:
@@ -17,5 +18,6 @@ def make_initial_state(question: str) -> RAGState:
         "is_relevant": None, 
         "documents": [],
         "answer": "", 
-        "messages": [HumanMessage(content=question)]
+        "messages": [HumanMessage(content=question)],
+        "moderation_reason": None
     }

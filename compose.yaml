@@ -12,9 +12,13 @@ services:
     env_file: .env
     environment:
       QDRANT_URL: ${QDRANT_COMPOSE_URL}
+      HF_HOME: /cache/huggingface
     ports:
       - "127.0.0.1:${API_HOST_PORT}:8000"
     depends_on:
       - qdrant
+    volumes:  
+      - huggingface_cache:/cache/huggingface
 volumes:
   qdrant_storage:
+  huggingface_cache:

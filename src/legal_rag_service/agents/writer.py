@@ -1,4 +1,5 @@
 from ..workflow.state import RAGState
+from ..core.llm import invoke_llm
 
 def make_writer_node(llm, prompt):
 
@@ -22,7 +23,7 @@ def make_writer_node(llm, prompt):
 
         block_documents = "\n\n".join(source_text_list)
         user_message = f"Вопрос пользователя: {question} \n Найденные документы: \n {block_documents}"
-        response = llm.invoke([("system", prompt), ("human", user_message)])
+        response = invoke_llm(llm, [("system", prompt), ("human", user_message)])
 
         return {
             "answer": response.content,
